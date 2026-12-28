@@ -332,3 +332,57 @@ describe("createLangChainCallbackHandler — model and provider names", () => {
     ).toEqual({ model: "gpt-4o", provider: "openai" });
   });
 });
+
+describe("createLangChainCallbackHandler — preview redaction", () => {
+  it("redacts sensitive keys in chain input/output previews identically to structured attributes", async () => {
+    const { ctx, emit } = makeCtx();
+    const handler = createLangChainCallbackHandler(ctx);
+
+    await handler.handleChainStart(
+      { name: "SignupChain" },
+      { password_confirmation: "hunter2", prompt_tokens: 7, username: "alice" },
+      "chain-redact-1",
+    );
+    await handler.handleChainEnd(
+      { api_key_backup: "sk-secret", max_tokens: 100, ok: true },
+      "chain-redact-1",
+    );
+
+    const event = emit.mock.calls[0][0];
+    expect(JSON.parse(event.attributes.input_preview)).toEqual({
+      password_confirmation: "[REDACTED]",
+      prompt_tokens: 7,
+      username: "alice",
+    });
+    expect(JSON.parse(event.attributes.output_preview)).toEqual({
+      api_key_backup: "[REDACTED]",
+      max_tokens: 100,
+      ok: true,
+    });
+  });
+
+  it("redacts sensitive keys in JSON-string tool args_preview and structured result_preview", async () => {
+    const { ctx, emit } = makeCtx();
+    const handler = createLangChainCallbackHandler(ctx);
+
+    await handler.handleToolStart(
+      { name: "update_user" },
+      '{"password_confirmation":"hunter2","max_tokens":100}',
+      "tool-redact-1",
+    );
+    await handler.handleToolEnd(
+      { token_secret: "tok-123", prompt_tokens: 12 },
+      "tool-redact-1",
+    );
+
+    const event = emit.mock.calls[0][0];
+    expect(JSON.parse(event.attributes.args_preview)).toEqual({
+      password_confirmation: "[REDACTED]",
+      max_tokens: 100,
+    });
+    expect(JSON.parse(event.attributes.result_preview)).toEqual({
+      token_secret: "[REDACTED]",
+      prompt_tokens: 12,
+    });
+  });
+});

@@ -596,3 +596,54 @@ def test_empty_metadata_values_are_ignored(tmp_path):
         {"ls_provider": "", "ls_model_name": None},
         invocation_params={"model": "gpt-4o"},
     ) == ("gpt-4o", "openai")
+
+
+def test_preview_redacts_sensitive_keys_like_structured_attributes(tmp_path):
+    import json
+
+    store = SqliteStore(tmp_path / "obyflow.db")
+    ctx = FrameworkInstrumentationContext(service="rag-svc", store=store)
+    handler = ObyflowLangChainCallbackHandler(ctx)
+
+    token = _traced(store, "trace-redact", "req-redact")
+    try:
+        handler.on_chain_start(
+            {"name": "SignupChain"},
+            {"password_confirmation": "hunter2", "prompt_tokens": 7, "username": "alice"},
+            run_id="chain-redact-1",
+        )
+        handler.on_chain_end(
+            {"api_key_backup": "sk-secret", "max_tokens": 100, "ok": True},
+            run_id="chain-redact-1",
+        )
+        handler.on_tool_start(
+            {"name": "update_user"},
+            '{"password_confirmation":"hunter2","max_tokens":100}',
+            run_id="tool-redact-1",
+        )
+        handler.on_tool_end(
+            {"token_secret": "tok-123", "prompt_tokens": 12},
+            run_id="tool-redact-1",
+        )
+    finally:
+        reset_trace_context(token)
+
+    rows = {r.attributes["run_id"]: r for r in store.get_by_trace_id("trace-redact")}
+    assert json.loads(rows["chain-redact-1"].attributes["input_preview"]) == {
+        "password_confirmation": "[REDACTED]",
+        "prompt_tokens": 7,
+        "username": "alice",
+    }
+    assert json.loads(rows["chain-redact-1"].attributes["output_preview"]) == {
+        "api_key_backup": "[REDACTED]",
+        "max_tokens": 100,
+        "ok": True,
+    }
+    assert json.loads(rows["tool-redact-1"].attributes["args_preview"]) == {
+        "password_confirmation": "[REDACTED]",
+        "max_tokens": 100,
+    }
+    assert json.loads(rows["tool-redact-1"].attributes["result_preview"]) == {
+        "token_secret": "[REDACTED]",
+        "prompt_tokens": 12,
+    }

@@ -1,4 +1,4 @@
-import { newSpanId } from "@obyflow/core";
+import { newSpanId, redactAttributes } from "@obyflow/core";
 import {
   ChainRunDetails,
   InstrumentationContext,
@@ -8,6 +8,18 @@ import {
 } from "./types.js";
 
 const PREVIEW_MAX_CHARS = 500;
+
+function redactPreviewText(value: string): string {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed === "object" && parsed !== null) {
+      return JSON.stringify(redactAttributes({ _: parsed })._);
+    }
+  } catch {
+    // Not a JSON object or array — fall through to text redaction.
+  }
+  return redactAttributes({ _: value })._ as string;
+}
 
 /**
  * Renders an arbitrary value into a short, safe-to-store preview string.
@@ -21,12 +33,18 @@ export function toPreview(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   let text: string;
   if (typeof value === "string") {
-    text = value;
+    text = redactPreviewText(value);
   } else {
     try {
-      text = JSON.stringify(value);
+      const serialized = JSON.stringify(value);
+      if (typeof serialized === "string") {
+        const parsed: unknown = JSON.parse(serialized);
+        text = JSON.stringify(redactAttributes({ _: parsed })._);
+      } else {
+        text = redactAttributes({ _: String(value) })._ as string;
+      }
     } catch {
-      text = String(value);
+      text = redactAttributes({ _: String(value) })._ as string;
     }
   }
   if (text.length <= PREVIEW_MAX_CHARS) return text;

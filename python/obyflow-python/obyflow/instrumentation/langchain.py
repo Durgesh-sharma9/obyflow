@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from ..client import SqliteStore
 from ..context import get_active_request_id, get_active_span_id, get_active_trace_id
 from ..events import validate_event
+from ..redaction import redact_attributes
 from ..resource_attributes import ResourceAttributesInput, resolve_resource_attributes
 from ..tracing_headers import new_span_id, new_trace_id
 
@@ -20,12 +21,22 @@ def _to_preview(value: Any) -> Optional[str]:
     if value is None:
         return None
     if isinstance(value, str):
-        text = value
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            text = json.dumps(redact_attributes({"_": parsed})["_"], default=str)
+        else:
+            text = str(redact_attributes({"_": value})["_"])
     else:
         try:
-            text = json.dumps(value, default=str)
+            serialized = json.dumps(value, default=str)
+            parsed = json.loads(serialized)
         except (TypeError, ValueError):
-            text = str(value)
+            text = str(redact_attributes({"_": str(value)})["_"])
+        else:
+            text = json.dumps(redact_attributes({"_": parsed})["_"], default=str)
     if len(text) <= _PREVIEW_MAX_CHARS:
         return text
     return text[:_PREVIEW_MAX_CHARS] + "…"
